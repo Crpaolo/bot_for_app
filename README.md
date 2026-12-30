@@ -1,1 +1,36 @@
-# bot_for_app
+# Carrera Clara para Android
+
+Prototipo independiente para evaluar ofertas en soles de Uber Driver y Cabify Driver. Android 8.1 o superior. El conductor decide en la aplicación original. El resultado estima ingresos por kilómetro antes de combustible y otros gastos.
+
+## Probar en el teléfono
+
+1. Instala el APK de prueba y abre Carrera Clara con el vehículo estacionado. Puedes probar el simulador sin conceder permisos. Si tu dispositivo administra o bloquea la instalación de aplicaciones externas, puedes compilar el proyecto desde Android Studio en un equipo de desarrollo.
+2. Deja el mínimo en S/ 2,00 y las zonas vacías. Pulsa **Evaluar con estos filtros**. El ejemplo paga S/ 24 por 12 km totales y cumple. Cambia el pago a S/ 18 y vuelve a evaluar. Debe mostrar S/ 1,50/km, debajo del mínimo.
+3. Personaliza el mínimo y, si quieres, un distrito por campo. Pulsa **Guardar filtros** para aplicar esos valores a futuras notificaciones. El simulador usa lo que ves escrito en los campos.
+4. Para probar en vivo, activa **Evaluar notificaciones**, abre **Configurar acceso de lectura** y habilita Carrera Clara en Android. Abre **Configurar avisos de resultados** para habilitar los avisos propios. Los tres estados deben aparecer activos o permitidos.
+5. Revisa **Último aviso** después de recibir una oferta en cada plataforma. El aviso propio se muestra solo si todos los filtros se cumplen. Conserva el último resultado resumido, la plataforma y la hora para diagnóstico. Puedes pausar la evaluación con el interruptor y revocar la lectura en Ajustes.
+
+## Alcance de la primera versión
+
+El servicio recibe eventos del sistema y comprueba el identificador de la app antes de leer contenido. Solo procesa com.ubercab.driver y com.cabify.driver. Android concede acceso de lectura de notificaciones mediante un permiso general. La app carece de permiso de Internet y de ubicación. No requiere cuentas ni guarda el contenido bruto de las notificaciones de las plataformas. Guarda las preferencias de filtro localmente.
+
+El lector reconoce texto en español con un monto único en soles y distancias identificadas por tramo. Reconoce, por ejemplo, «Recojo: 4 km» y «Viaje: 8 km», o «4 km hasta el pasajero» y «8 km de viaje». Cuando se configura una zona, busca ese texto completo dentro del campo «Origen:» o «Destino:», ignorando mayúsculas y tildes. No deduce el distrito a partir de coordenadas o calles. El ejemplo del simulador es sintético.
+
+Las apps pueden mostrar la tarifa y el recorrido únicamente en su pantalla, enviar notificaciones genéricas o cambiar sus formatos. En esos casos la evaluación automática queda pendiente o la oferta no se detecta. El formato real de las dos apps en Perú requiere validación con avisos recientes. Para adaptar las reglas basta transcribir un aviso de cada plataforma, conservando rótulos, unidades y saltos de línea, con nombres y direcciones sustituidos por ejemplos. Las ofertas no se aceptan ni se rechazan desde Carrera Clara.
+
+## Desarrollo
+
+Abre esta carpeta en Android Studio con JDK 17 y Android SDK 35. El proyecto incluye el wrapper de Gradle 8.9. En Windows ejecuta `gradlew.bat assembleDebug`; en Linux o macOS usa `./gradlew assembleDebug`. El APK de desarrollo queda en `app/build/outputs/apk/debug/`. La primera compilación descarga las dependencias. El APK entregado se compiló con Android Build Tools 35.0.0 y una clave local de prueba. Para instalar una compilación propia sobre esa versión, Android exige la misma firma. Desinstalar la versión previa elimina sus filtros guardados.
+
+- `Evaluator.java` contiene las reglas de extracción de texto y comparación exacta del mínimo antes de redondear.
+- `OfferListener.java` recibe, filtra y procesa los eventos y publica los avisos coincidentes.
+- `MainActivity.java` implementa la configuración, el simulador y el estado de recepción.
+- `pruebas/EvaluatorTest.java` cubre montos límite, decimales, distancias de recojo, zonas y datos ambiguos o ausentes.
+
+Para ejecutar las pruebas desde la carpeta del proyecto con un JDK instalado:
+
+```sh
+mkdir clases
+javac -encoding UTF-8 -d clases app/src/main/java/pe/carreraclara/Evaluator.java pruebas/EvaluatorTest.java
+java -cp clases pe.carreraclara.EvaluatorTest
+```
