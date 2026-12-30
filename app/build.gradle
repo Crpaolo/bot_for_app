@@ -1,0 +1,13 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'pe.carreraclara'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'pe.carreraclara'
+        minSdk 27
+        targetSdk 34
+        versionCode 1
+        versionName '0.1'
+    }
+}
