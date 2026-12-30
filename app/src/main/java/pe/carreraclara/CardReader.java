@@ -10,6 +10,7 @@ import java.util.List;
 
 public final class CardReader extends AccessibilityService {
     static boolean ready;
+    private String lastWindowText = "", lastWindowApp = "";
     @Override protected void onServiceConnected() { ready = true; }
     @Override public void onDestroy() { ready = false; OfferListener.stopWaiting(); super.onDestroy(); }
     @Override public void onInterrupt() { OfferListener.stopWaiting(); }
@@ -33,7 +34,10 @@ public final class CardReader extends AccessibilityService {
                     String value = text.toString().trim();
                     lines.add(value);
                     if (NextOffer.acceptLabel(value) && clickable != null) {
-                        if (!clickable.equals(button)) { actions++; button = clickable; }
+                        if (clickable.equals(node) || (clickable.getChildCount() == 1
+                                && node.equals(clickable.getChild(0)))) {
+                            if (!clickable.equals(button)) { actions++; button = clickable; }
+                        } else { incomplete = true; }
                     }
                 }
             }
@@ -61,13 +65,16 @@ public final class CardReader extends AccessibilityService {
         if (event.getEventType() == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) {
             // Ordinary notifications are handled by OfferListener; toast messages may carry a loss.
             if (event.getParcelableData() == null)
-                OfferListener.outcome(this, name, String.join("\n", event.getText()), eventTime);
+                OfferListener.outcome(this, name, "mensaje", String.join("\n", event.getText()), eventTime);
             return;
         }
         Screen card = current(pkg, event.getWindowId());
         if (card == null) return;
         String raw = card.text();
-        if (OfferListener.outcome(this, name, raw, eventTime) || card.actions != 1) return;
+        boolean changed = !name.equals(lastWindowApp) || !raw.equals(lastWindowText);
+        lastWindowApp = name;
+        lastWindowText = raw;
+        if ((changed && OfferListener.outcome(this, name, "pantalla", raw, eventTime)) || card.actions != 1) return;
         Evaluator.Rules rules = OfferListener.rules(this);
         Evaluator.Result result = OfferCard.read(name, raw, rules);
         String status = name + " · Tarjeta en pantalla · " + result.text;

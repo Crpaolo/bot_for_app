@@ -11,6 +11,7 @@ final class NextOffer {
     private long armedAt = -1, sentAt;
     private String pendingApp;
     private long lastLossAt = -1;
+    private String lastLossSource;
 
     void arm(long now, String[] visibleKeys) {
         stop();
@@ -37,8 +38,8 @@ final class NextOffer {
         return true;
     }
 
-    String outcome(String app, String message, long eventTime, long now) {
-        if (!app.equals(pendingApp) || eventTime < sentAt || eventTime > now || now - eventTime > 5000)
+    String outcome(String app, String source, String message, long eventTime, long now) {
+        if (armedAt < 0 || eventTime < armedAt || eventTime > now || now - eventTime > 5000)
             return null;
         boolean assigned = false, lost = false;
         for (String line : Evaluator.clean(message).split("[\\r\\n]+")) {
@@ -46,12 +47,17 @@ final class NextOffer {
             assigned |= phrase.matches("viaje (asignado|confirmado)|recoge al (pasajero|usuario)|dirigete al punto de (recogida|recojo)");
             lost |= phrase.matches("otro (conductor|socio conductor) (ya )?(acepto|tomo) (este |el |la )?(viaje|oferta|solicitud|servicio)|(?:el |este |esta )?(?:viaje|oferta|solicitud|servicio) (?:fue |ha sido )(?:asignado|asignada) a otro conductor");
         }
-        if (assigned) { stop(); return "Viaje asignado. Búsqueda en pausa."; }
+        if (assigned && (armed() || (app.equals(pendingApp) && eventTime >= sentAt))) {
+            stop();
+            return "Viaje asignado. Búsqueda en pausa.";
+        }
         // Late messages and repeated copies of the preceding loss cannot open a new attempt.
-        if (!lost || now - sentAt > 60000 || (lastLossAt >= 0 && now - lastLossAt < 5000)) return null;
+        if (!lost || !app.equals(pendingApp) || eventTime < sentAt || now - sentAt > 60000) return null;
+        if (lastLossAt >= 0 && !source.equals(lastLossSource) && now - lastLossAt < 5000) return null;
         pendingApp = null;
         armedAt = now;
         lastLossAt = now;
+        lastLossSource = source;
         return "Otro conductor tomó la oferta. Buscando la siguiente.";
     }
 

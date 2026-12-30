@@ -73,8 +73,8 @@ public final class OfferListener extends NotificationListenerService {
     static void recordAttempt(Context c, String message) {
         prefs(c).edit().putString("lastAttempt", message).putLong("attemptTime", System.currentTimeMillis()).apply();
     }
-    static boolean outcome(Context c, String name, String text, long event) {
-        String transition = next.outcome(name, text, event, System.currentTimeMillis());
+    static boolean outcome(Context c, String name, String source, String text, long event) {
+        String transition = next.outcome(name, source, text, event, System.currentTimeMillis());
         if (transition == null) return false;
         recordAttempt(c, name + " · " + transition);
         return true;
@@ -114,7 +114,7 @@ public final class OfferListener extends NotificationListenerService {
         Notification n = sbn.getNotification();
         if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
         String body = offerText(n);
-        if (outcome(this, name, body, sbn.getPostTime())) return;
+        if (outcome(this, name, "notificación", body, sbn.getPostTime())) return;
         Evaluator.Result result = Evaluator.evaluate(body, rules(this));
         String status = result.state == Evaluator.State.IGNORE ? "Aviso sin oferta reconocible." : result.text;
         PendingIntent action = acceptAction(sbn);
