@@ -40,6 +40,26 @@ public final class MainActivity extends Activity implements SharedPreferences.On
         setContentView(scroll);
         heading("Carrera Clara", 31);
         label("Evaluador de ofertas de Uber y Cabify", 16);
+        heading("Plataformas del turno", 21);
+        RadioGroup scope = new RadioGroup(this);
+        scope.setOrientation(RadioGroup.HORIZONTAL);
+        String chosen = prefs.getString("scope", "Ambas");
+        for (String name : new String[]{"Ambas", "Cabify", "Uber"}) {
+            RadioButton option = new RadioButton(this);
+            option.setId(View.generateViewId());
+            option.setText(name);
+            scope.addView(option);
+            if (name.equals(chosen)) scope.check(option.getId());
+        }
+        scope.setOnCheckedChangeListener((group, id) -> {
+            RadioButton selected = group.findViewById(id);
+            if (selected == null) return;
+            OfferListener.stopWaiting();
+            prefs.edit().putString("scope", selected.getText().toString()).apply();
+            getSystemService(NotificationManager.class).cancelAll();
+            refresh();
+        });
+        page.addView(scope);
         heading("Mis filtros", 21);
         minimum = field("Pago mínimo por km con recojo (S/)", prefs.getString("min", "2.00"), 101);
         minimum.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
@@ -65,7 +85,7 @@ public final class MainActivity extends Activity implements SharedPreferences.On
         heading("Ofertas en el teléfono", 21);
         label("Android concede acceso general a las notificaciones. Carrera Clara procesa solo las de Uber Driver y Cabify Driver, en el teléfono. Guarda el último resultado sin el texto original.", 15);
         Switch active = new Switch(this);
-        active.setText("Evaluar notificaciones");
+        active.setText("Evaluar ofertas");
         active.setTextSize(17);
         active.setMinHeight(dp(50));
         active.setChecked(prefs.getBoolean("active", false));
@@ -78,7 +98,7 @@ public final class MainActivity extends Activity implements SharedPreferences.On
             refresh();
         });
         page.addView(active);
-        button("Configurar acceso de lectura", v -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
+        button("Acceso a notificaciones", v -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
         button("Configurar avisos de resultados", v -> {
             if (Build.VERSION.SDK_INT >= 33 && !getSystemService(NotificationManager.class).areNotificationsEnabled()
                     && (!prefs.getBoolean("asked", false) || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))) {
@@ -89,19 +109,21 @@ public final class MainActivity extends Activity implements SharedPreferences.On
                         .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()).putExtra(Settings.EXTRA_CHANNEL_ID, OfferListener.CHANNEL));
             }
         });
+        label("La lectura de pantalla es opcional. El servicio de accesibilidad lee el texto y los botones visibles de las plataformas seleccionadas. Con la búsqueda activa puede pulsar Aceptar. Los datos se procesan en el teléfono.", 15);
+        button("Configurar lectura de pantalla", v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         status = label("", 15);
         last = label("", 15);
-        heading("Aceptar la próxima carrera", 21);
-        label("Activa este modo cuando estés libre. Con el teléfono desbloqueado, se intentará aceptar la primera oferta nueva que cumpla tus filtros en cualquiera de las dos apps. Si tomas un viaje manualmente, desactívalo.", 15);
-        automatic = button("Aceptar la próxima coincidencia", v -> {
-            if (OfferListener.armed()) {
+        heading("Búsqueda automática", 21);
+        label("Activa la búsqueda cuando estés libre. Si otro conductor se lleva el viaje y la plataforma lo confirma, la búsqueda continúa. Tras una asignación, vuelve a activarla al terminar. Si aceptas manualmente, detén la búsqueda.", 15);
+        automatic = button("Iniciar búsqueda", v -> {
+            if (OfferListener.armed() || OfferListener.next.pending()) {
                 OfferListener.stopWaiting();
             } else {
                 Evaluator.Rules r = currentRules();
                 if (r == null) return;
                 save(r);
-                if (!OfferListener.waitForNext())
-                    Toast.makeText(this, "Activa la evaluación y conecta el acceso de lectura.", Toast.LENGTH_LONG).show();
+                if (!OfferListener.waitForNext(this))
+                    Toast.makeText(this, "Activa Evaluar ofertas y conecta la lectura de pantalla o notificaciones.", Toast.LENGTH_LONG).show();
             }
             refresh();
         });
@@ -156,15 +178,17 @@ public final class MainActivity extends Activity implements SharedPreferences.On
         android.app.NotificationChannel ch = nm.getNotificationChannel(OfferListener.CHANNEL);
         boolean alerts = nm.areNotificationsEnabled() && ch != null && ch.getImportance() > 0;
         status.setText("Evaluación " + (prefs.getBoolean("active", false) ? "activa" : "en pausa")
-                + " · Lectura " + (read ? "permitida" : "pendiente") + " · Avisos " + (alerts ? "activos" : "pendientes"));
+                + " · Lectura " + (read ? "permitida" : "pendiente") + " · Pantalla " + (CardReader.ready ? "conectada" : "inactiva")
+                + " · Avisos " + (alerts ? "activos" : "pendientes"));
         if (automatic != null && response != null) {
             boolean waiting = OfferListener.armed();
-            automatic.setText(waiting ? "Desactivar aceptación" : "Aceptar la próxima coincidencia");
+            boolean pending = OfferListener.next.pending();
+            automatic.setText(waiting || pending ? "Detener búsqueda" : "Iniciar búsqueda");
             long sent = prefs.getLong("attemptTime", 0);
             String previous = sent == 0 ? "" : "\nÚltimo intento · " +
                     DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(new Date(sent))
                     + "\n" + prefs.getString("lastAttempt", "");
-            response.setText((waiting ? "Esperando una oferta compatible." : "Aceptación automática en pausa.") + previous);
+            response.setText((waiting ? "Esperando una oferta compatible." : pending ? "Esperando resultado. Si no aparece, verifica en la plataforma antes de reiniciar." : "Búsqueda en pausa.") + previous);
         }
         long when = prefs.getLong("lastTime", 0);
         last.setText(when == 0 ? "Aún no se ha procesado un aviso de las plataformas." :
