@@ -14,7 +14,7 @@ final class Evaluator {
     private static final String NUMBER = "([0-9]{1,4}(?:[.,][0-9]{1,2})?)";
     private static final Pattern MONEY = Pattern.compile("(?<![a-z])s/\\.?\\s*" + NUMBER + "(?![0-9.,])");
     private static final Pattern CURRENCY = Pattern.compile("(?<![a-z])s/");
-    private static final Pattern KM = Pattern.compile("(?<![-+.,0-9])" + NUMBER + "\\s*km\\b");
+    private static final Pattern KM = Pattern.compile("(?<![-+.,0-9])" + "([0-9]{1,4}(?:[.,][0-9]{1,3})?)" + "\\s*km\\b");
     private static final String PICKUP = "(?:recojo|recogida|hasta el pasajero|hasta el punto de partida)";
     private static final String TRIP = "(?:viaje|trayecto|recorrido|con pasajero)";
     private static final Pattern PICK_LINE = label(PICKUP);
@@ -40,7 +40,11 @@ final class Evaluator {
     static final class Result {
         final State state;
         final String text;
-        Result(State state, String text) { this.state = state; this.text = text; }
+        final String signature;
+        Result(State state, String text) { this(state, text, ""); }
+        Result(State state, String text, String signature) {
+            this.state = state; this.text = text; this.signature = signature;
+        }
     }
 
     private static Pattern label(String words) {
@@ -118,6 +122,7 @@ final class Evaluator {
             if (!zoneMatches(zones[i].value, wanted[i]))
                 return new Result(State.BELOW, "Fuera de la zona de " + names[i] + " · " + detail);
         }
-        return new Result(State.MATCH, "Cumple tus filtros · " + detail);
+        return new Result(State.MATCH, "Cumple tus filtros · " + detail, amount.stripTrailingZeros()
+                + "/" + decimal(pickup.value).stripTrailingZeros() + "/" + decimal(trip.value).stripTrailingZeros());
     }
 }

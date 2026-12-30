@@ -4,31 +4,61 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
 
-/** One live session shared by both platforms. Android calls it on the main thread. */
+/** Both Android services deliver events on the main thread in the same process. */
 final class NextOffer {
     private final Set<String> alreadyVisible = new HashSet<>();
-    private long armedAt = -1;
+    private final Set<String> attempted = new HashSet<>();
+    private long armedAt = -1, sentAt;
+    private String pendingApp;
+    private long lastLossAt = -1;
 
     void arm(long now, String[] visibleKeys) {
-        alreadyVisible.clear();
+        stop();
         alreadyVisible.addAll(Arrays.asList(visibleKeys));
         armedAt = now;
     }
-    boolean armed() { return armedAt >= 0; }
-    void stop() { armedAt = -1; alreadyVisible.clear(); }
+    boolean armed() { return armedAt >= 0 && pendingApp == null; }
+    boolean pending() { return pendingApp != null; }
+    void stop() {
+        armedAt = -1;
+        pendingApp = null;
+        lastLossAt = -1;
+        alreadyVisible.clear();
+        attempted.clear();
+    }
     void removed(String key) { alreadyVisible.remove(key); }
 
-    boolean claim(String key, long postedAt, long now, boolean matches, boolean actionable) {
-        if (!armed() || !matches || !actionable || alreadyVisible.contains(key)
-                || postedAt <= armedAt || postedAt > now || now - postedAt > 15000) return false;
-        stop();
+    boolean claim(String app, String key, String signature, long postedAt, long now, boolean matches, boolean actionable) {
+        if (!armed() || !matches || !actionable || signature.isEmpty() || alreadyVisible.contains(key)
+                || postedAt <= armedAt || postedAt > now || now - postedAt > 15000
+                || !attempted.add(app + "/" + signature)) return false;
+        pendingApp = app;
+        sentAt = now;
         return true;
+    }
+
+    String outcome(String app, String message, long eventTime, long now) {
+        if (!app.equals(pendingApp) || eventTime < sentAt || eventTime > now || now - eventTime > 5000)
+            return null;
+        boolean assigned = false, lost = false;
+        for (String line : Evaluator.clean(message).split("[\\r\\n]+")) {
+            String phrase = line.trim().replaceFirst("[.!]$", "");
+            assigned |= phrase.matches("viaje (asignado|confirmado)|recoge al (pasajero|usuario)|dirigete al punto de (recogida|recojo)");
+            lost |= phrase.matches("otro (conductor|socio conductor) (ya )?(acepto|tomo) (este |el |la )?(viaje|oferta|solicitud|servicio)|(?:el |este |esta )?(?:viaje|oferta|solicitud|servicio) (?:fue |ha sido )(?:asignado|asignada) a otro conductor");
+        }
+        if (assigned) { stop(); return "Viaje asignado. Búsqueda en pausa."; }
+        // Late messages and repeated copies of the preceding loss cannot open a new attempt.
+        if (!lost || now - sentAt > 60000 || (lastLossAt >= 0 && now - lastLossAt < 5000)) return null;
+        pendingApp = null;
+        armedAt = now;
+        lastLossAt = now;
+        return "Otro conductor tomó la oferta. Buscando la siguiente.";
     }
 
     static boolean acceptLabel(String title) {
         if (title == null) return false;
         String label = Evaluator.clean(title);
-        return label.equals("aceptar") || label.equals("aceptar viaje")
-                || label.equals("aceptar solicitud") || label.equals("aceptar carrera");
+        return label.equals("aceptar") || label.equals("aceptar viaje") || label.equals("aceptar solicitud")
+                || label.equals("aceptar carrera") || label.equals("aceptar contrato de renta");
     }
 }
