@@ -35,7 +35,7 @@ public final class OfferListener extends NotificationListenerService {
     }
 
     private static OfferListener connected;
-    private final NextOffer next = new NextOffer();
+    static final NextOffer next = new NextOffer();
 
     @Override public void onListenerConnected() { connected = this; }
     @Override public void onListenerDisconnected() {
@@ -47,25 +47,37 @@ public final class OfferListener extends NotificationListenerService {
         super.onDestroy();
     }
     private void disconnect() {
-        next.stop();
-        if (connected == this) connected = null;
+        if (connected == this) { connected = null; next.stop(); }
     }
-    static boolean armed() { return connected != null && connected.next.armed(); }
-    static void stopWaiting() {
-        if (connected != null) connected.next.stop();
+    static boolean armed() { return next.armed(); }
+    static void stopWaiting() { next.stop(); }
+    static boolean enabled(Context c, String name) {
+        SharedPreferences p = prefs(c);
+        String scope = p.getString("scope", "Ambas");
+        return name != null && p.getBoolean("active", false) && (scope.equals("Ambas") || scope.equals(name));
     }
-    static boolean waitForNext() {
-        OfferListener service = connected;
-        if (service == null || !prefs(service).getBoolean("active", false)) return false;
+    static boolean waitForNext(Context c) {
+        if (!prefs(c).getBoolean("active", false) || (connected == null && !CardReader.ready)) return false;
         try {
-            StatusBarNotification[] visible = service.getActiveNotifications();
-            if (visible == null) return false;
             Set<String> keys = new LinkedHashSet<>();
-            for (StatusBarNotification n : visible)
-                if (platform(n.getPackageName()) != null) keys.add(n.getKey());
-            service.next.arm(System.currentTimeMillis(), keys.toArray(new String[0]));
+            if (connected != null) {
+                StatusBarNotification[] visible = connected.getActiveNotifications();
+                if (visible == null) return false;
+                for (StatusBarNotification n : visible)
+                    if (platform(n.getPackageName()) != null) keys.add(n.getKey());
+            }
+            next.arm(System.currentTimeMillis(), keys.toArray(new String[0]));
             return true;
         } catch (SecurityException e) { return false; }
+    }
+    static void recordAttempt(Context c, String message) {
+        prefs(c).edit().putString("lastAttempt", message).putLong("attemptTime", System.currentTimeMillis()).apply();
+    }
+    static boolean outcome(Context c, String name, String text, long event) {
+        String transition = next.outcome(name, text, event, System.currentTimeMillis());
+        if (transition == null) return false;
+        recordAttempt(c, name + " · " + transition);
+        return true;
     }
 
     private static PendingIntent acceptAction(StatusBarNotification sbn) {
@@ -97,16 +109,18 @@ public final class OfferListener extends NotificationListenerService {
 
     @Override public void onNotificationPosted(StatusBarNotification sbn) {
         String name = platform(sbn.getPackageName());
-        if (name == null || !prefs(this).getBoolean("active", false)) return;
+        if (!enabled(this, name)) return;
         NotificationManager nm = getSystemService(NotificationManager.class);
         Notification n = sbn.getNotification();
         if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
-        Evaluator.Result result = Evaluator.evaluate(offerText(n), rules(this));
+        String body = offerText(n);
+        if (outcome(this, name, body, sbn.getPostTime())) return;
+        Evaluator.Result result = Evaluator.evaluate(body, rules(this));
         String status = result.state == Evaluator.State.IGNORE ? "Aviso sin oferta reconocible." : result.text;
         PendingIntent action = acceptAction(sbn);
         String buttonInfo = action == null ? "Sin acción compatible de aceptación." : "Acción Aceptar disponible.";
         String attempt = null;
-        if (next.claim(sbn.getKey(), sbn.getPostTime(), System.currentTimeMillis(),
+        if (next.claim(name, sbn.getKey(), result.signature, sbn.getPostTime(), System.currentTimeMillis(),
                 result.state == Evaluator.State.MATCH,
                 action != null && !getSystemService(KeyguardManager.class).isDeviceLocked())) {
             try {
