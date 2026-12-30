@@ -2,6 +2,8 @@ package pe.carreraclara;
 
 import android.Manifest;
 import android.app.Notification;
+import android.app.KeyguardManager;
+import android.app.PendingIntent;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Context;
@@ -32,6 +34,54 @@ public final class OfferListener extends NotificationListenerService {
         c.getSystemService(NotificationManager.class).createNotificationChannel(ch);
     }
 
+    private static OfferListener connected;
+    private final NextOffer next = new NextOffer();
+
+    @Override public void onListenerConnected() { connected = this; }
+    @Override public void onListenerDisconnected() {
+        disconnect();
+        super.onListenerDisconnected();
+    }
+    @Override public void onDestroy() {
+        disconnect();
+        super.onDestroy();
+    }
+    private void disconnect() {
+        next.stop();
+        if (connected == this) connected = null;
+    }
+    static boolean armed() { return connected != null && connected.next.armed(); }
+    static void stopWaiting() {
+        if (connected != null) connected.next.stop();
+    }
+    static boolean waitForNext() {
+        OfferListener service = connected;
+        if (service == null || !prefs(service).getBoolean("active", false)) return false;
+        try {
+            StatusBarNotification[] visible = service.getActiveNotifications();
+            if (visible == null) return false;
+            Set<String> keys = new LinkedHashSet<>();
+            for (StatusBarNotification n : visible)
+                if (platform(n.getPackageName()) != null) keys.add(n.getKey());
+            service.next.arm(System.currentTimeMillis(), keys.toArray(new String[0]));
+            return true;
+        } catch (SecurityException e) { return false; }
+    }
+
+    private static PendingIntent acceptAction(StatusBarNotification sbn) {
+        Notification.Action[] actions = sbn.getNotification().actions;
+        PendingIntent chosen = null;
+        if (actions == null) return null;
+        for (Notification.Action a : actions) {
+            if (a == null || a.title == null || !NextOffer.acceptLabel(a.title.toString())) continue;
+            if (chosen != null || a.actionIntent == null || a.getRemoteInputs() != null
+                    || !sbn.getPackageName().equals(a.actionIntent.getCreatorPackage())
+                    || (Build.VERSION.SDK_INT >= 31 && a.isAuthenticationRequired())) return null;
+            chosen = a.actionIntent;
+        }
+        return chosen;
+    }
+
     private static String offerText(Notification n) {
         Bundle e = n.extras;
         if (e == null) return "";
@@ -53,8 +103,23 @@ public final class OfferListener extends NotificationListenerService {
         if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
         Evaluator.Result result = Evaluator.evaluate(offerText(n), rules(this));
         String status = result.state == Evaluator.State.IGNORE ? "Aviso sin oferta reconocible." : result.text;
-        prefs(this).edit().putString("last", name + " · " + status)
-                .putLong("lastTime", System.currentTimeMillis()).apply();
+        PendingIntent action = acceptAction(sbn);
+        String buttonInfo = action == null ? "Sin acción compatible de aceptación." : "Acción Aceptar disponible.";
+        String attempt = null;
+        if (next.claim(sbn.getKey(), sbn.getPostTime(), System.currentTimeMillis(),
+                result.state == Evaluator.State.MATCH,
+                action != null && !getSystemService(KeyguardManager.class).isDeviceLocked())) {
+            try {
+                action.send();
+                attempt = "Aceptación enviada. Verifica la asignación en " + name + ".";
+            } catch (PendingIntent.CanceledException | SecurityException e) {
+                attempt = "La acción ya no está disponible. Revisa " + name + ".";
+            }
+        }
+        SharedPreferences.Editor update = prefs(this).edit().putString("last", name + " · " + status + "\n" + buttonInfo)
+                .putLong("lastTime", System.currentTimeMillis());
+        if (attempt != null) update.putString("lastAttempt", attempt).putLong("attemptTime", System.currentTimeMillis());
+        update.apply();
         if (result.state != Evaluator.State.MATCH) {
             nm.cancel(sbn.getKey(), 1);
             return;
@@ -63,15 +128,17 @@ public final class OfferListener extends NotificationListenerService {
                 != PackageManager.PERMISSION_GRANTED) return;
         channel(this);
         Notification card = new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(R.drawable.ic_road).setContentTitle(name + " · Cumple tus filtros")
-                .setContentText(result.text.substring(result.text.indexOf("·") + 1).trim())
+                .setSmallIcon(R.drawable.ic_road).setContentTitle(attempt == null ? name + " · Cumple tus filtros" : name + " · Respuesta automática")
+                .setContentText(attempt == null ? result.text : attempt)
                 .setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setTimeoutAfter(20000).build();
         nm.notify(sbn.getKey(), 1, card);
     }
 
     @Override public void onNotificationRemoved(StatusBarNotification sbn) {
-        if (platform(sbn.getPackageName()) != null)
+        if (platform(sbn.getPackageName()) != null) {
+            next.removed(sbn.getKey());
             getSystemService(NotificationManager.class).cancel(sbn.getKey(), 1);
+        }
     }
 }

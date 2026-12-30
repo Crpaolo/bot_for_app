@@ -21,7 +21,8 @@ public final class MainActivity extends Activity implements SharedPreferences.On
     private static final int INK = Color.rgb(19, 43, 40), TEAL = Color.rgb(15, 107, 88);
     private LinearLayout page;
     private EditText minimum, origin, destination, example;
-    private TextView result, status, last;
+    private TextView result, status, last, response;
+    private Button automatic;
     private SharedPreferences prefs;
     private static final String SAMPLE = "Oferta de viaje\nPago: S/ 24\nRecojo: 4 km\nViaje: 8 km\nOrigen: Lince\nDestino: San Isidro";
 
@@ -70,7 +71,10 @@ public final class MainActivity extends Activity implements SharedPreferences.On
         active.setChecked(prefs.getBoolean("active", false));
         active.setOnCheckedChangeListener((b, checked) -> {
             prefs.edit().putBoolean("active", checked).apply();
-            if (!checked) getSystemService(NotificationManager.class).cancelAll();
+            if (!checked) {
+                OfferListener.stopWaiting();
+                getSystemService(NotificationManager.class).cancelAll();
+            }
             refresh();
         });
         page.addView(active);
@@ -87,6 +91,21 @@ public final class MainActivity extends Activity implements SharedPreferences.On
         });
         status = label("", 15);
         last = label("", 15);
+        heading("Aceptar la próxima carrera", 21);
+        label("Activa este modo cuando estés libre. Con el teléfono desbloqueado, se intentará aceptar la primera oferta nueva que cumpla tus filtros en cualquiera de las dos apps. Si tomas un viaje manualmente, desactívalo.", 15);
+        automatic = button("Aceptar la próxima coincidencia", v -> {
+            if (OfferListener.armed()) {
+                OfferListener.stopWaiting();
+            } else {
+                Evaluator.Rules r = currentRules();
+                if (r == null) return;
+                save(r);
+                if (!OfferListener.waitForNext())
+                    Toast.makeText(this, "Activa la evaluación y conecta el acceso de lectura.", Toast.LENGTH_LONG).show();
+            }
+            refresh();
+        });
+        response = label("", 16);
     }
     private int dp(int n) { return (int)(getResources().getDisplayMetrics().density * n + 0.5f); }
     private TextView label(String value, int size) {
@@ -106,10 +125,10 @@ public final class MainActivity extends Activity implements SharedPreferences.On
         e.setId(id); caption.setLabelFor(id); e.setSingleLine(true); e.setText(value);
         e.setTextSize(17); page.addView(e); return e;
     }
-    private void button(String title, View.OnClickListener listener) {
+    private Button button(String title, View.OnClickListener listener) {
         Button b = new Button(this);
         b.setAllCaps(false); b.setText(title); b.setTextColor(TEAL);
-        b.setOnClickListener(listener); page.addView(b);
+        b.setOnClickListener(listener); page.addView(b); return b;
     }
     private Evaluator.Rules currentRules() {
         try {
@@ -122,10 +141,13 @@ public final class MainActivity extends Activity implements SharedPreferences.On
     private void saveRules() {
         Evaluator.Rules r = currentRules();
         if (r == null) return;
+        save(r);
+        Toast.makeText(this, "Filtros guardados", Toast.LENGTH_SHORT).show();
+    }
+    private void save(Evaluator.Rules r) {
         prefs.edit().putString("min", r.minimum.toPlainString()).putString("from", r.origin)
                 .putString("to", r.destination).apply();
         getSystemService(NotificationManager.class).cancelAll();
-        Toast.makeText(this, "Filtros guardados", Toast.LENGTH_SHORT).show();
     }
     private void refresh() {
         if (status == null) return;
@@ -135,6 +157,15 @@ public final class MainActivity extends Activity implements SharedPreferences.On
         boolean alerts = nm.areNotificationsEnabled() && ch != null && ch.getImportance() > 0;
         status.setText("Evaluación " + (prefs.getBoolean("active", false) ? "activa" : "en pausa")
                 + " · Lectura " + (read ? "permitida" : "pendiente") + " · Avisos " + (alerts ? "activos" : "pendientes"));
+        if (automatic != null && response != null) {
+            boolean waiting = OfferListener.armed();
+            automatic.setText(waiting ? "Desactivar aceptación" : "Aceptar la próxima coincidencia");
+            long sent = prefs.getLong("attemptTime", 0);
+            String previous = sent == 0 ? "" : "\nÚltimo intento · " +
+                    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(new Date(sent))
+                    + "\n" + prefs.getString("lastAttempt", "");
+            response.setText((waiting ? "Esperando una oferta compatible." : "Aceptación automática en pausa.") + previous);
+        }
         long when = prefs.getLong("lastTime", 0);
         last.setText(when == 0 ? "Aún no se ha procesado un aviso de las plataformas." :
                 "Último aviso · " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(new Date(when))
