@@ -11,6 +11,9 @@ import java.util.List;
 public final class CardReader extends AccessibilityService {
     static boolean ready;
     private String lastWindowText = "", lastWindowApp = "";
+    private Evaluator.Rules lastRules;
+    private String parsedText, parsedApp;
+    private Evaluator.Result parsedResult;
     @Override protected void onServiceConnected() { ready = true; }
     @Override public void onDestroy() { ready = false; OfferListener.stopWaiting(); super.onDestroy(); }
     @Override public void onInterrupt() { OfferListener.stopWaiting(); }
@@ -57,6 +60,7 @@ public final class CardReader extends AccessibilityService {
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
+        long received = SystemClock.elapsedRealtimeNanos();
         String pkg = String.valueOf(event.getPackageName());
         String name = OfferListener.platform(pkg);
         if (!OfferListener.enabled(this, name) || getSystemService(KeyguardManager.class).isDeviceLocked()) return;
@@ -76,17 +80,29 @@ public final class CardReader extends AccessibilityService {
         lastWindowText = raw;
         if ((changed && OfferListener.outcome(this, name, "pantalla", raw, eventTime)) || card.actions != 1) return;
         Evaluator.Rules rules = OfferListener.rules(this);
-        Evaluator.Result result = OfferCard.read(name, raw, rules);
+        if (rules != lastRules || !name.equals(parsedApp) || !raw.equals(parsedText)) {
+            parsedResult = OfferCard.read(name, raw, rules);
+            lastRules = rules;
+            parsedApp = name;
+            parsedText = raw;
+        }
+        Evaluator.Result result = parsedResult;
+        if (OfferListener.armed() && result.state == Evaluator.State.MATCH)
+            tryAccept(name, pkg, event, eventTime, raw, result, received);
         String status = name + " · Tarjeta en pantalla · " + result.text;
         if (!status.equals(OfferListener.prefs(this).getString("last", "")))
             OfferListener.prefs(this).edit().putString("last", status).putLong("lastTime", now).apply();
-        if (!OfferListener.armed() || result.state != Evaluator.State.MATCH) return;
+    }
 
+    private void tryAccept(String name, String pkg, AccessibilityEvent event, long eventTime,
+                           String raw, Evaluator.Result result, long received) {
         // Resolve the target again from the current window; a card can change during traversal.
         Screen fresh = current(pkg, event.getWindowId());
         if (fresh == null || fresh.actions != 1 || !fresh.text().equals(raw)) return;
         if (!OfferListener.next.claim(name, "screen", result.signature, eventTime, System.currentTimeMillis(), true, true)) return;
+        long dispatchMicros = (SystemClock.elapsedRealtimeNanos() - received) / 1000;
         boolean sent = fresh.button.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        OfferListener.prefs(this).edit().putLong("dispatchMicros", dispatchMicros).apply();
         OfferListener.recordAttempt(this, name + (sent ? " · Aceptación enviada desde la tarjeta."
                 : " · El botón ya no está disponible. Comprueba el resultado."));
     }

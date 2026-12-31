@@ -3,9 +3,13 @@ package pe.carreraclara;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /** Both Android services deliver events on the main thread in the same process. */
 final class NextOffer {
+    private static final Pattern BREAK = Pattern.compile("[\\r\\n]+");
+    private static final Pattern ASSIGNED = Pattern.compile("viaje (asignado|confirmado)|recoge al (pasajero|usuario)|dirigete al punto de (recogida|recojo)");
+    private static final Pattern LOST = Pattern.compile("otro (conductor|socio conductor) (ya )?(acepto|tomo) (este |el |la )?(viaje|oferta|solicitud|servicio)|(?:el |este |esta )?(?:viaje|oferta|solicitud|servicio) (?:fue |ha sido )(?:asignado|asignada) a otro conductor");
     private final Set<String> alreadyVisible = new HashSet<>();
     private final Set<String> attempted = new HashSet<>();
     private long armedAt = -1, sentAt;
@@ -42,10 +46,11 @@ final class NextOffer {
         if (armedAt < 0 || eventTime < armedAt || eventTime > now || now - eventTime > 5000)
             return null;
         boolean assigned = false, lost = false;
-        for (String line : Evaluator.clean(message).split("[\\r\\n]+")) {
-            String phrase = line.trim().replaceFirst("[.!]$", "");
-            assigned |= phrase.matches("viaje (asignado|confirmado)|recoge al (pasajero|usuario)|dirigete al punto de (recogida|recojo)");
-            lost |= phrase.matches("otro (conductor|socio conductor) (ya )?(acepto|tomo) (este |el |la )?(viaje|oferta|solicitud|servicio)|(?:el |este |esta )?(?:viaje|oferta|solicitud|servicio) (?:fue |ha sido )(?:asignado|asignada) a otro conductor");
+        for (String line : BREAK.split(Evaluator.clean(message))) {
+            String phrase = line.trim();
+            if (phrase.endsWith(".") || phrase.endsWith("!")) phrase = phrase.substring(0, phrase.length() - 1);
+            assigned |= ASSIGNED.matcher(phrase).matches();
+            lost |= LOST.matcher(phrase).matches();
         }
         if (assigned && (armed() || (app.equals(pendingApp) && eventTime >= sentAt))) {
             stop();

@@ -19,9 +19,16 @@ import java.util.Set;
 public final class OfferListener extends NotificationListenerService {
     static final String CHANNEL = "ofertas";
     static SharedPreferences prefs(Context c) { return c.getSharedPreferences("reglas", MODE_PRIVATE); }
+    private static String cachedMin, cachedFrom, cachedTo;
+    private static Evaluator.Rules cachedRules;
     static Evaluator.Rules rules(Context c) {
         SharedPreferences p = prefs(c);
-        return new Evaluator.Rules(p.getString("min", "2.00"), p.getString("from", ""), p.getString("to", ""));
+        String min = p.getString("min", "2.00"), from = p.getString("from", ""), to = p.getString("to", "");
+        if (!min.equals(cachedMin) || !from.equals(cachedFrom) || !to.equals(cachedTo)) {
+            cachedRules = new Evaluator.Rules(min, from, to);
+            cachedMin = min; cachedFrom = from; cachedTo = to;
+        }
+        return cachedRules;
     }
     static String platform(String pkg) {
         if ("com.ubercab.driver".equals(pkg)) return "Uber";
@@ -108,6 +115,7 @@ public final class OfferListener extends NotificationListenerService {
     }
 
     @Override public void onNotificationPosted(StatusBarNotification sbn) {
+        long received = android.os.SystemClock.elapsedRealtimeNanos();
         String name = platform(sbn.getPackageName());
         if (!enabled(this, name)) return;
         NotificationManager nm = getSystemService(NotificationManager.class);
@@ -120,10 +128,12 @@ public final class OfferListener extends NotificationListenerService {
         PendingIntent action = acceptAction(sbn);
         String buttonInfo = action == null ? "Sin acción compatible de aceptación." : "Acción Aceptar disponible.";
         String attempt = null;
+        long dispatchMicros = -1;
         if (next.claim(name, sbn.getKey(), result.signature, sbn.getPostTime(), System.currentTimeMillis(),
                 result.state == Evaluator.State.MATCH,
                 action != null && !getSystemService(KeyguardManager.class).isDeviceLocked())) {
             try {
+                dispatchMicros = (android.os.SystemClock.elapsedRealtimeNanos() - received) / 1000;
                 action.send();
                 attempt = "Aceptación enviada. Verifica la asignación en " + name + ".";
             } catch (PendingIntent.CanceledException | SecurityException e) {
@@ -132,7 +142,7 @@ public final class OfferListener extends NotificationListenerService {
         }
         SharedPreferences.Editor update = prefs(this).edit().putString("last", name + " · " + status + "\n" + buttonInfo)
                 .putLong("lastTime", System.currentTimeMillis());
-        if (attempt != null) update.putString("lastAttempt", attempt).putLong("attemptTime", System.currentTimeMillis());
+        if (attempt != null) update.putLong("dispatchMicros", dispatchMicros).putString("lastAttempt", attempt).putLong("attemptTime", System.currentTimeMillis());
         update.apply();
         if (result.state != Evaluator.State.MATCH) {
             nm.cancel(sbn.getKey(), 1);

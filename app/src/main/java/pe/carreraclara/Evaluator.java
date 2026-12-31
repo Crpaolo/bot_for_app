@@ -22,9 +22,13 @@ final class Evaluator {
     private static final Pattern OTHER = Pattern.compile("\\b(bono|promocion|incentivo|propina|comision|historial|resumen|finalizado|completado|cancelado|tarifa dinamica)\\b");
     private static final Pattern OFFER = Pattern.compile("\\b(viaje|oferta|solicitud|carrera|trayecto)\\b");
 
+    private static final Pattern MARKS = Pattern.compile("\\p{M}+");
+    private static final Pattern LINES = Pattern.compile("[\\r\\n|•]+");
+    private static final Pattern PAY_LABEL = Pattern.compile("(?:pago|oferta|tarifa|ganancia|viaje)?\\s*:?");
     static final class Rules {
         final BigDecimal minimum;
         final String origin, destination;
+        final Pattern originFilter, destinationFilter;
         Rules(String minimum, String origin, String destination) {
             String value = minimum.trim().replace(',', '.');
             if (!value.matches("[0-9]{1,3}(\\.[0-9]{1,2})?") || new BigDecimal(value).signum() <= 0)
@@ -32,6 +36,8 @@ final class Evaluator {
             this.minimum = new BigDecimal(value);
             this.origin = origin;
             this.destination = destination;
+            originFilter = zone(origin);
+            destinationFilter = zone(destination);
         }
     }
 
@@ -52,7 +58,7 @@ final class Evaluator {
     }
 
     static String clean(String s) {
-        String simple = Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}+", "");
+        String simple = MARKS.matcher(Normalizer.normalize(s, Normalizer.Form.NFD)).replaceAll("");
         return simple.toLowerCase(Locale.ROOT).replace('\u00a0', ' ').trim();
     }
 
@@ -68,9 +74,9 @@ final class Evaluator {
         boolean missing() { return value == null || conflict; }
     }
 
-    private static boolean zoneMatches(String area, String wanted) {
+    private static Pattern zone(String wanted) {
         String name = clean(wanted);
-        return Pattern.compile("(?<![a-z0-9])" + Pattern.quote(name) + "(?![a-z0-9])").matcher(area).find();
+        return name.isEmpty() ? null : Pattern.compile("(?<![a-z0-9])" + Pattern.quote(name) + "(?![a-z0-9])");
     }
 
     static Result evaluate(String raw, Rules rules) {
@@ -80,14 +86,14 @@ final class Evaluator {
         Field pay = new Field(), pickup = new Field(), trip = new Field();
         Field origin = new Field(), destination = new Field();
         Set<String> lines = new LinkedHashSet<>();
-        for (String line : input.split("[\\r\\n|•]+")) lines.add(line.trim());
+        for (String line : LINES.split(input)) lines.add(line.trim());
         int amounts = 0;
         for (String line : lines) {
             Matcher currency = CURRENCY.matcher(line);
             while (currency.find()) amounts++;
             Matcher price = MONEY.matcher(line);
             if (price.find() && line.substring(price.end()).trim().isEmpty()
-                    && line.substring(0, price.start()).trim().matches("(?:pago|oferta|tarifa|ganancia|viaje)?\\s*:?"))
+                    && PAY_LABEL.matcher(line.substring(0, price.start()).trim()).matches())
                 pay.add(price.group(1));
             if (line.startsWith("origen:")) origin.add(line.substring(7).trim());
             if (line.startsWith("destino:")) destination.add(line.substring(8).trim());
@@ -104,25 +110,29 @@ final class Evaluator {
         }
         if (amounts != 1 || pay.missing() || pickup.missing() || trip.missing())
             return new Result(State.INCOMPLETE, "Se necesita un pago único en soles y los km de recojo y de viaje identificados.");
-        BigDecimal total = decimal(pickup.value).add(decimal(trip.value));
-        if (decimal(trip.value).signum() <= 0 || decimal(pay.value).signum() <= 0)
+        return compare(decimal(pay.value), decimal(pickup.value), decimal(trip.value),
+                origin.missing() ? "" : origin.value, destination.missing() ? "" : destination.value, rules);
+    }
+
+    static Result compare(BigDecimal amount, BigDecimal pickup, BigDecimal trip, String origin, String destination, Rules rules) {
+        if (trip.signum() <= 0 || amount.signum() <= 0)
             return new Result(State.INCOMPLETE, "Revisa el monto y la distancia del viaje.");
-        BigDecimal amount = decimal(pay.value);
+        BigDecimal total = pickup.add(trip);
         String rate = amount.divide(total, 2, RoundingMode.HALF_UP).toPlainString().replace('.', ',');
         String detail = "S/ " + rate + "/km · " + total.stripTrailingZeros().toPlainString().replace('.', ',') + " km con recojo";
         if (amount.compareTo(rules.minimum.multiply(total)) < 0)
             return new Result(State.BELOW, "Debajo del mínimo · " + detail);
-        Field[] zones = {origin, destination};
-        String[] wanted = {rules.origin, rules.destination};
-        String[] names = {"origen", "destino"};
-        for (int i = 0; i < zones.length; i++) {
-            if (wanted[i].trim().isEmpty()) continue;
-            if (zones[i].missing() || zones[i].value.isEmpty())
-                return new Result(State.INCOMPLETE, "Falta verificar la zona de " + names[i] + " · " + detail);
-            if (!zoneMatches(zones[i].value, wanted[i]))
-                return new Result(State.BELOW, "Fuera de la zona de " + names[i] + " · " + detail);
-        }
+        Result rejected = checkZone(origin, rules.originFilter, "origen", detail);
+        if (rejected == null) rejected = checkZone(destination, rules.destinationFilter, "destino", detail);
+        if (rejected != null) return rejected;
         return new Result(State.MATCH, "Cumple tus filtros · " + detail, amount.stripTrailingZeros()
-                + "/" + decimal(pickup.value).stripTrailingZeros() + "/" + decimal(trip.value).stripTrailingZeros());
+                + "/" + pickup.stripTrailingZeros() + "/" + trip.stripTrailingZeros());
+    }
+
+    private static Result checkZone(String value, Pattern filter, String name, String detail) {
+        if (filter == null) return null;
+        if (value.isEmpty()) return new Result(State.INCOMPLETE, "Falta verificar la zona de " + name + " · " + detail);
+        if (!filter.matcher(value).find()) return new Result(State.BELOW, "Fuera de la zona de " + name + " · " + detail);
+        return null;
     }
 }
